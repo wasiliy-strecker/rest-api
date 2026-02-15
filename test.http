@@ -1,0 +1,32 @@
+### Test 1: Einfacher GET Request
+GET http://rest-api.com/v1/status
+Accept: application/json
+
+###
+
+### Test 2: POST Request mit JSON (php://input wird genutzt)
+POST http://rest-api.com/v1/status
+Content-Type: application/json
+
+{
+  "user_id": "test_user_01",
+  "action": "check_status",
+  "is_active": true
+}
+
+###
+
+### Test 3: POST Request mit Form-Data ($_POST wird genutzt)
+POST http://rest-api.com/v1/status
+Content-Type: application/x-www-form-urlencoded
+
+user_id=test_user_02&action=ping
+
+### Test mit korrektem API-Key
+GET http://rest-api.com/v1/status
+X-API-Key: mein_geheimer_schluessel_123
+Accept: application/json
+
+### Test ohne Key (sollte 401 liefern)
+GET http://rest-api.com/v1/status
+Accept: application/json
