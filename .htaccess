@@ -1,9 +1,8 @@
-# Location: /var/www/html/.htaccess
 RewriteEngine On
 
-# Falls die Datei oder das Verzeichnis wirklich existiert, nimm diese direkt
+# Serve real files and directories directly.
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 
-# Alles andere geht an die index.php
+# Route every other request through the API entry point.
 RewriteRule ^ index.php [L]

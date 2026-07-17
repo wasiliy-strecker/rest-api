@@ -1,90 +1,149 @@
 <?php
+
+declare(strict_types=1);
+
 /**
- * Name: Wasiliy Strecker Rest API experimental
- * Description: Experimental REST API playground by Wasiliy Strecker
- * Main API Entry Point
- * Location: /var/www/html/index.php
+ * Dependency-free REST API playground.
+ *
+ * Required environment variable:
+ *   API_KEY=replace-with-a-local-development-key
+ *
+ * Optional environment variable:
+ *   CORS_ALLOW_ORIGIN=http://localhost:3000
  */
 
-// Ganz oben im Skript aufrufen
-checkApiAccess();
+header('Content-Type: application/json; charset=UTF-8');
+header('Access-Control-Allow-Origin: ' . (getenv('CORS_ALLOW_ORIGIN') ?: 'http://localhost:3000'));
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type, X-API-Key');
+header('Vary: Origin');
 
-header("Content-Type: application/json; charset=UTF-8");
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Access-Control-Allow-Headers, Authorization, X-Requested-With");
+$requestId = 'req_' . bin2hex(random_bytes(8));
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-// Handle Preflight Requests (CORS)
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+if ($method === 'OPTIONS') {
+    http_response_code(204);
     exit;
 }
 
-$requestUri = $_SERVER['REQUEST_URI'];
-$method = $_SERVER['REQUEST_METHOD'];
+authenticateRequest($requestId);
 
-// Parse the path (e.g., /v1/status)
-$path = trim(parse_url($requestUri, PHP_URL_PATH), '/');
-$pathParts = explode('/', $path);
-
+$requestUri = $_SERVER['REQUEST_URI'] ?? '/';
+$path = trim((string) parse_url($requestUri, PHP_URL_PATH), '/');
+$pathParts = $path === '' ? [] : explode('/', $path);
 $apiVersion = $pathParts[0] ?? '';
 $endpoint = $pathParts[1] ?? '';
 
-/**
- * Helper: Camel Case naming for function
- * Extracts data from JSON body or $_POST
- */
-function getRequestData() {
-    $contentType = $_SERVER["CONTENT_TYPE"] ?? '';
-
-    if (stripos($contentType, 'application/json') !== false) {
-        $json = file_get_contents('php://input');
-        return json_decode($json, true) ?? [];
-    }
-
-    return $_POST;
+if ($apiVersion !== 'v1') {
+    sendJson([
+        'api_version' => $apiVersion,
+        'status_code' => 400,
+        'request_id' => $requestId,
+        'error' => 'Invalid API version',
+    ], 400);
 }
 
-function checkApiAccess() {
-    $validKey = 'mein_geheimer_schluessel_123'; // Dein definierter Key
-    $headers = getallheaders();
-
-    // Prüfen, ob der Header 'X-API-Key' existiert und korrekt ist
-    if (!isset($headers['X-API-Key']) || $headers['X-API-Key'] !== $validKey) {
-        http_response_code(401); // Unauthorized
-        echo json_encode(['error' => 'Unauthorized: Invalid or missing API Key']);
-        exit;
-    }
+if ($endpoint !== 'status' || count($pathParts) !== 2) {
+    sendJson([
+        'api_version' => $apiVersion,
+        'status_code' => 404,
+        'request_id' => $requestId,
+        'error' => 'Endpoint not found',
+    ], 404);
 }
 
-// Global response structure
+if (!in_array($method, ['GET', 'POST'], true)) {
+    header('Allow: GET, POST, OPTIONS');
+    sendJson([
+        'api_version' => $apiVersion,
+        'status_code' => 405,
+        'request_id' => $requestId,
+        'error' => 'Method not allowed',
+    ], 405);
+}
+
+$data = readRequestData($requestId);
 $response = [
     'api_version' => $apiVersion,
     'status_code' => 200,
-    'request_id' => 'req_' . uniqid() // Underscore in ID
+    'request_id' => $requestId,
+    'message' => 'API is online',
+    'received_method' => $method,
 ];
 
-// Simple Router
-if ($apiVersion === 'v1') {
-    switch ($endpoint) {
-        case 'status':
-            $data = getRequestData();
-            $response['message'] = 'API is online';
-            $response['received_method'] = $method;
-            if (!empty($data)) {
-                $response['payload'] = $data;
-            }
-            break;
-
-        default:
-            http_response_code(404);
-            $response['status_code'] = 404;
-            $response['error'] = 'Endpoint not found';
-            break;
-    }
-} else {
-    http_response_code(400);
-    $response['status_code'] = 400;
-    $response['error'] = 'Invalid API version';
+if ($data !== []) {
+    $response['payload'] = $data;
 }
 
-echo json_encode($response, JSON_PRETTY_PRINT);
+sendJson($response, 200);
+
+function authenticateRequest(string $requestId): void
+{
+    $expectedKey = getenv('API_KEY');
+
+    if ($expectedKey === false || $expectedKey === '') {
+        sendJson([
+            'status_code' => 500,
+            'request_id' => $requestId,
+            'error' => 'Server API key is not configured',
+        ], 500);
+    }
+
+    $providedKey = $_SERVER['HTTP_X_API_KEY'] ?? '';
+
+    if ($providedKey === '' || !hash_equals($expectedKey, $providedKey)) {
+        sendJson([
+            'status_code' => 401,
+            'request_id' => $requestId,
+            'error' => 'Invalid or missing API key',
+        ], 401);
+    }
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function readRequestData(string $requestId): array
+{
+    $contentType = $_SERVER['CONTENT_TYPE'] ?? '';
+
+    if (stripos($contentType, 'application/json') === false) {
+        return $_POST;
+    }
+
+    $body = file_get_contents('php://input');
+
+    if ($body === false || trim($body) === '') {
+        return [];
+    }
+
+    try {
+        $data = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+    } catch (JsonException) {
+        sendJson([
+            'status_code' => 400,
+            'request_id' => $requestId,
+            'error' => 'Request body contains invalid JSON',
+        ], 400);
+    }
+
+    if (!is_array($data)) {
+        sendJson([
+            'status_code' => 400,
+            'request_id' => $requestId,
+            'error' => 'JSON request body must be an object or array',
+        ], 400);
+    }
+
+    return $data;
+}
+
+/**
+ * @param array<string, mixed> $payload
+ */
+function sendJson(array $payload, int $statusCode): never
+{
+    http_response_code($statusCode);
+    echo json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+    exit;
+}

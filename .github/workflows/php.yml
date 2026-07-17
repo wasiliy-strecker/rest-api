@@ -1,0 +1,23 @@
+name: API checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Parse PHP
+        run: php -l index.php
+      - name: Run HTTP smoke tests
+        run: bash tests/smoke.sh
